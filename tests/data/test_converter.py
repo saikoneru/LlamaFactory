@@ -199,3 +199,48 @@ def test_resuming_past_an_invalid_box_lands_on_the_same_row():
     for count in range(1, len(rows)):
         resumed = list(aligned.skip_before_align(count))
         assert [row["_response"] for row in resumed] == [row["_response"] for row in full[count:]]
+
+
+@pytest.mark.runs_on(["cpu", "mps"])
+def test_sharegpt_converter_marks_boxes_for_the_qwen_target():
+    attr = _sharegpt_attr(box_format="geochat", canonical_box_angle=True, box_target="qwen")
+    converter = get_dataset_converter("sharegpt", attr, DataArguments())
+    output = converter(_box_example("<image>[refer] give me the location of <p>1 car</p>", "{<49><45><51><55>|<90>}"))
+    assert output["_prompt"][0]["content"] == "<image>[refer] give me the location of <p>1 car</p>"
+    # Canonicalized first (90 -> 0 with the corners swapped), then marked for the plugin.
+    assert output["_response"][0]["content"] == "<qwen_box>45,49,55,51,0</qwen_box>"
+
+
+@pytest.mark.runs_on(["cpu", "mps"])
+def test_box_target_is_validated():
+    base = {"formatting": "sharegpt", "box_format": "geochat"}
+    attr = DatasetAttr("hf_hub", "name")
+    attr.join(base)
+    assert attr.box_target == "geochat"
+    with pytest.raises(ValueError, match="box_target"):
+        DatasetAttr("hf_hub", "name").join({**base, "box_target": "pixels"})
+    with pytest.raises(ValueError, match="box_format"):
+        DatasetAttr("hf_hub", "name").join({"formatting": "sharegpt", "box_target": "qwen"})
+
+
+@pytest.mark.runs_on(["cpu", "mps"])
+def test_sharegpt_converter_renders_a_fixed_box_grid_at_load_time():
+    attr = _sharegpt_attr(box_format="unit_list", box_target="qwen", box_grid=(120, 120))
+    converter = get_dataset_converter("sharegpt", attr, DataArguments())
+    prompt = "<terramind> Box the class at <point>(0.24, 0.21)</point>."
+    output = converter(_box_example(prompt, "[0.0 0.0, 0.54 0.47]"))
+    assert output["_prompt"][0]["content"] == '<terramind> Box the class at {"point_2d": [29, 25]}.'
+    assert output["_response"][0]["content"] == '{"bbox_2d": [0, 0, 65, 56]}'
+
+
+@pytest.mark.runs_on(["cpu", "mps"])
+def test_box_grid_is_validated_in_the_dataset_config():
+    base = {"formatting": "sharegpt", "box_format": "unit_list", "box_target": "qwen"}
+    attr = DatasetAttr("hf_hub", "name")
+    attr.join({**base, "box_grid": [120, 120]})
+    assert attr.box_grid == (120, 120)
+    with pytest.raises(ValueError, match="box_grid"):
+        DatasetAttr("hf_hub", "name").join({**base, "box_grid": [120]})
+    without_qwen_target = {"formatting": "sharegpt", "box_format": "unit_list", "box_grid": [120, 120]}
+    with pytest.raises(ValueError, match="box_grid"):
+        DatasetAttr("hf_hub", "name").join(without_qwen_target)
